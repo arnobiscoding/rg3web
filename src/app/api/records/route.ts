@@ -4,14 +4,14 @@ import type { WingoRecord } from "@/lib/wingo";
 
 export async function GET(request: NextRequest) {
   const start = performance.now();
+  const { searchParams } = request.nextUrl;
+  const sortParam = searchParams.get("sort") === "asc" ? "asc" : "desc";
+  const direction = searchParams.get("direction") === "prev" ? "prev" : "next";
+  const cursor = searchParams.get("cursor")?.trim() || null;
+  const rawLimit = Number(searchParams.get("limit") || "50");
+  const limit = Math.min(Math.max(Number.isFinite(rawLimit) ? rawLimit : 50, 10), 200);
 
   try {
-    const { searchParams } = new URL(request.url);
-    const sortParam = searchParams.get("sort") === "asc" ? "asc" : "desc";
-    const direction = searchParams.get("direction") === "prev" ? "prev" : "next";
-    const cursor = searchParams.get("cursor")?.trim() || null;
-    const rawLimit = Number(searchParams.get("limit") || "50");
-    const limit = Math.min(Math.max(Number.isFinite(rawLimit) ? rawLimit : 50, 10), 200);
 
     const collection = await getWingoCollection<WingoRecord>();
 

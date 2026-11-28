@@ -11,11 +11,11 @@ const ALLOWED_LIMITS = new Set([10, 50, 100, 200, 500]);
 
 export async function GET(request: NextRequest) {
   const start = performance.now();
+  const { searchParams } = request.nextUrl;
+  const requested = Number(searchParams.get("limit") || "100");
+  const windowLimit = ALLOWED_LIMITS.has(requested) ? requested : 100;
 
   try {
-    const { searchParams } = new URL(request.url);
-    const requested = Number(searchParams.get("limit") || "100");
-    const windowLimit = ALLOWED_LIMITS.has(requested) ? requested : 100;
 
     const collection = await getWingoCollection<{
       _id: string;
