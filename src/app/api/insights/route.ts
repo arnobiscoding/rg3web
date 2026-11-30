@@ -2,8 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { getWingoCollection } from "@/lib/mongodb";
 import {
   computeWindowDigitStats,
+  ESCAPE_SNIPER_STAKES,
+  simulateEscapeSniperDay,
   type DigitMetric,
   type InsightsResponse,
+  type SniperDayResult,
   type TrendRow,
 } from "@/lib/insights";
 
@@ -49,10 +52,23 @@ export async function GET(request: NextRequest) {
 
     let curVioletDrought = 0;
     let maxVioletDrought = 0;
+    const dayBuckets = new Map<string, number[]>();
 
     for (const doc of docs) {
       const num = Number.parseInt(String(doc.number), 10);
       if (Number.isNaN(num) || num < 0 || num > 9) continue;
+
+      const rawDate = String(doc._id).slice(0, 8);
+      const formattedDate =
+        rawDate.length === 8
+          ? `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}`
+          : "Unknown";
+      const bucket = dayBuckets.get(formattedDate);
+      if (bucket) {
+        bucket.push(num);
+      } else {
+        dayBuckets.set(formattedDate, [num]);
+      }
 
       digitCounts[num]++;
       const isBig = num >= 5;
@@ -126,8 +142,23 @@ export async function GET(request: NextRequest) {
 
     const sniperActive = curSizeLen >= 6;
     const sniperBetSide = curSizeSide === "BIG" ? "SMALL (0-4)" : "BIG (5-9)";
-    const sniperLadder = [209, 427, 871, 1570, 3206];
-    const sniperBulletIdx = sniperActive ? Math.min(curSizeLen - 6, sniperLadder.length - 1) : 0;
+    const sniperBulletIdx = sniperActive
+      ? Math.min(curSizeLen - 6, ESCAPE_SNIPER_STAKES.length - 1)
+      : 0;
+
+    const sniperDays: SniperDayResult[] = [];
+    for (const [date, nums] of dayBuckets.entries()) {
+      sniperDays.push(simulateEscapeSniperDay(date, nums, 6));
+    }
+
+    const totalPnl = Number(
+      sniperDays.reduce((sum, d) => sum + d.pnl, 0).toFixed(2)
+    );
+    const totalBets = sniperDays.reduce((sum, d) => sum + d.bets, 0);
+    const totalWagered = sniperDays.reduce((sum, d) => sum + d.wagered, 0);
+    const targetHits = sniperDays.filter((d) => d.outcome === "TARGET_HIT").length;
+    const escapes = sniperDays.filter((d) => d.outcome === "ESCAPED_BREAKEVEN").length;
+    const busts = sniperDays.filter((d) => d.outcome === "BUST").length;
 
     const payload: InsightsResponse = {
       windowLimit,
@@ -159,8 +190,23 @@ export async function GET(request: NextRequest) {
           action: sniperActive
             ? `BET ${sniperBetSide} (Bullet ${sniperBulletIdx + 1}/5)`
             : `WAIT (${curSizeLen}/6 ${curSizeSide})`,
-          stakeTk: sniperActive ? sniperLadder[sniperBulletIdx] : 0,
+          stakeTk: sniperActive ? ESCAPE_SNIPER_STAKES[sniperBulletIdx] : 0,
         },
+      },
+      sniperBacktest: {
+        waitStreak: 6,
+        maxRiskTk: ESCAPE_SNIPER_STAKES.reduce((a, b) => a + b, 0),
+        stakes: [...ESCAPE_SNIPER_STAKES],
+        totalDays: sniperDays.length,
+        targetHits,
+        escapes,
+        busts,
+        totalPnl,
+        avgBetsPerDay:
+          sniperDays.length > 0 ? Number((totalBets / sniperDays.length).toFixed(2)) : 0,
+        avgTurnoverPerDay:
+          sniperDays.length > 0 ? Math.round(totalWagered / sniperDays.length) : 0,
+        days: [...sniperDays].reverse(),
       },
     };
 

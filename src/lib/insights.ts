@@ -20,6 +20,36 @@ export interface DigitMetric {
   deviationPct: number;
 }
 
+export type SniperOutcome =
+  | "TARGET_HIT"
+  | "ESCAPED_BREAKEVEN"
+  | "BUST"
+  | "NO_TRIGGER"
+  | "INCOMPLETE";
+
+export interface SniperDayResult {
+  date: string;
+  draws: number;
+  bets: number;
+  wagered: number;
+  pnl: number;
+  outcome: SniperOutcome;
+}
+
+export interface EscapeSniperBacktest {
+  waitStreak: number;
+  maxRiskTk: number;
+  stakes: number[];
+  totalDays: number;
+  targetHits: number;
+  escapes: number;
+  busts: number;
+  totalPnl: number;
+  avgBetsPerDay: number;
+  avgTurnoverPerDay: number;
+  days: SniperDayResult[];
+}
+
 export interface InsightsResponse {
   windowLimit: number;
   queryMs: number;
@@ -50,6 +80,77 @@ export interface InsightsResponse {
       action: string;
       stakeTk: number;
     };
+  };
+  sniperBacktest: EscapeSniperBacktest;
+}
+
+export const ESCAPE_SNIPER_STAKES = [209, 427, 871, 1570, 3206] as const;
+
+export function simulateEscapeSniperDay(
+  date: string,
+  numbers: number[],
+  waitStreak = 6
+): SniperDayResult {
+  const sizes = numbers.map((n) => (n >= 5 ? 1 : 0));
+  if (sizes.length < 2) {
+    return { date, draws: numbers.length, bets: 0, wagered: 0, pnl: 0, outcome: "NO_TRIGGER" };
+  }
+
+  let pnl = 0;
+  let bulletIdx = 0;
+  let bets = 0;
+  let wagered = 0;
+  let inSequence = false;
+  let curStreak = 1;
+
+  for (let i = 1; i < sizes.length; i++) {
+    if (inSequence || curStreak >= waitStreak) {
+      inSequence = true;
+      const stake = ESCAPE_SNIPER_STAKES[bulletIdx];
+      const betBig = 1 - sizes[i - 1];
+      bets++;
+      wagered += stake;
+
+      if (sizes[i] === betBig) {
+        pnl += stake * 0.96;
+        return {
+          date,
+          draws: numbers.length,
+          bets,
+          wagered,
+          pnl: Number(pnl.toFixed(2)),
+          outcome: pnl >= 100 ? "TARGET_HIT" : "ESCAPED_BREAKEVEN",
+        };
+      } else {
+        pnl -= stake;
+        bulletIdx++;
+        if (bulletIdx >= ESCAPE_SNIPER_STAKES.length) {
+          return {
+            date,
+            draws: numbers.length,
+            bets,
+            wagered,
+            pnl: Number(pnl.toFixed(2)),
+            outcome: "BUST",
+          };
+        }
+      }
+    }
+
+    if (sizes[i] === sizes[i - 1]) {
+      curStreak++;
+    } else {
+      curStreak = 1;
+    }
+  }
+
+  return {
+    date,
+    draws: numbers.length,
+    bets,
+    wagered,
+    pnl: Number(pnl.toFixed(2)),
+    outcome: bets === 0 ? "NO_TRIGGER" : "INCOMPLETE",
   };
 }
 

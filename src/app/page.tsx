@@ -14,6 +14,7 @@ import {
   ChevronsLeft,
   ChevronsUpDown,
   Clock,
+  Crosshair,
   Database,
   Loader2,
   Play,
@@ -162,6 +163,7 @@ export default function HomePage() {
   const [trendLimit, setTrendLimit] = useState<number>(100);
   const [insights, setInsights] = useState<InsightsResponse | null>(null);
   const [insightsLoading, setInsightsLoading] = useState(true);
+  const [showSniperDays, setShowSniperDays] = useState(false);
 
   const [untilExisting, setUntilExisting] = useState(true);
   const [isScraping, setIsScraping] = useState(false);
@@ -719,6 +721,132 @@ export default function HomePage() {
           </CardContent>
         </Card>
       </section>
+
+      {/* Escape Sniper Backtest Card */}
+      <Card
+        className="animate-fade-in-up mb-8 border-white/10 bg-[#0b0b0b] transition-colors duration-300 hover:border-white/25"
+        style={{ animationDelay: "140ms" }}
+      >
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
+            <Crosshair className="h-4 w-4 text-white" />
+            Escape Sniper Simulation (+200 Tk/day)
+          </CardTitle>
+          {insights?.sniperBacktest && (
+            <CardAction>
+              <Badge
+                variant={insights.sniperBacktest.busts === 0 ? "default" : "outline"}
+                className="font-mono text-[11px]"
+              >
+                {insights.sniperBacktest.targetHits}/{insights.sniperBacktest.totalDays} DAYS HIT
+              </Badge>
+            </CardAction>
+          )}
+        </CardHeader>
+
+        <CardContent>
+          {insightsLoading && !insights ? (
+            <div className="space-y-3">
+              <Skeleton className="h-8 w-48" />
+              <Skeleton className="h-4 w-72" />
+              <Skeleton className="h-12 w-full" />
+            </div>
+          ) : insights?.sniperBacktest ? (
+            <>
+              <div className="flex flex-wrap items-baseline justify-between gap-3">
+                <div className="flex items-baseline gap-3">
+                  <span className="text-3xl font-semibold tracking-tight text-white">
+                    {insights.sniperBacktest.totalPnl >= 0 ? "+" : ""}
+                    {insights.sniperBacktest.totalPnl.toLocaleString()} Tk
+                  </span>
+                  <span className="font-mono text-xs text-muted-foreground">
+                    over {insights.sniperBacktest.totalDays} day(s)
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+                  <Badge variant="secondary">
+                    Escapes: {insights.sniperBacktest.escapes}
+                  </Badge>
+                  <Badge variant={insights.sniperBacktest.busts > 0 ? "outline" : "secondary"}>
+                    Busts: {insights.sniperBacktest.busts}
+                  </Badge>
+                  <Badge variant="outline">
+                    Avg {insights.sniperBacktest.avgBetsPerDay} bets/d ·{" "}
+                    {insights.sniperBacktest.avgTurnoverPerDay.toLocaleString()} Tk vol/d
+                  </Badge>
+                </div>
+              </div>
+
+              <p className="mt-1.5 text-xs text-muted-foreground">
+                Wait for streak ≥ {insights.sniperBacktest.waitStreak} (Big/Small), then ladder{" "}
+                <span className="font-mono text-zinc-300">
+                  [{insights.sniperBacktest.stakes.join(", ")}]
+                </span>{" "}
+                Tk (max risk {insights.sniperBacktest.maxRiskTk.toLocaleString()} Tk).
+              </p>
+
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/60 px-3.5 py-2.5 text-xs">
+                <span className="font-mono text-[11px] text-zinc-300">
+                  Live Status: <strong className="text-white">{insights.signals.escapeSniper.action}</strong>
+                </span>
+                <Button
+                  variant="outline"
+                  size="xs"
+                  onClick={() => setShowSniperDays((v) => !v)}
+                  className="cursor-pointer gap-1"
+                >
+                  {showSniperDays ? "Hide" : "Day-by-Day"} ({insights.sniperBacktest.days.length})
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                      showSniperDays ? "rotate-180" : ""
+                    }`}
+                  />
+                </Button>
+              </div>
+
+              {showSniperDays && (
+                <ScrollArea className="mt-3 max-h-52 rounded-xl border border-white/10 bg-black p-2.5">
+                  <div className="space-y-1">
+                    {insights.sniperBacktest.days.map((day) => (
+                      <div
+                        key={day.date}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/5 bg-white/[0.03] px-3 py-1.5 font-mono text-[11px]"
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <span className="text-zinc-200">{day.date}</span>
+                          <span className="text-zinc-500">({day.draws} draws)</span>
+                        </div>
+                        <div className="flex items-center gap-2.5">
+                          <Badge
+                            variant={
+                              day.outcome === "TARGET_HIT"
+                                ? "default"
+                                : day.outcome === "ESCAPED_BREAKEVEN"
+                                  ? "secondary"
+                                  : "outline"
+                            }
+                            className="h-4 px-1.5 text-[9px]"
+                          >
+                            {day.outcome}
+                          </Badge>
+                          <span className="text-zinc-400">
+                            {day.bets} bet(s) · {day.wagered} Tk
+                          </span>
+                          <span className="w-20 text-right font-semibold text-white">
+                            {day.pnl >= 0 ? "+" : ""}
+                            {day.pnl} Tk
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </ScrollArea>
+              )}
+            </>
+          ) : null}
+        </CardContent>
+      </Card>
 
       {/* Dedicated Scraper Control & Live Logs Card */}
       <Card
