@@ -68,6 +68,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { TypingAnimation } from "@/components/ui/typing-animation";
+import { Algo500Card } from "@/components/Algo500Card";
 import { MetricsView, SignalsView, TrendsView } from "@/components/ExplorerViews";
 import type { InsightsResponse } from "@/lib/insights";
 import type { ScrapeResult } from "@/lib/scraper";
@@ -847,6 +848,9 @@ export default function HomePage() {
           ) : null}
         </CardContent>
       </Card>
+
+      {/* 500 Tk Capital Algorithms Card */}
+      <Algo500Card algos={insights?.algo500Backtests} loading={insightsLoading} />
 
       {/* Dedicated Scraper Control & Live Logs Card */}
       <Card

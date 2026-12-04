@@ -3,7 +3,12 @@ import { getWingoCollection } from "@/lib/mongodb";
 import {
   computeWindowDigitStats,
   ESCAPE_SNIPER_STAKES,
+  simulateAdaptive500Day,
   simulateEscapeSniperDay,
+  simulateLadder500Day,
+  type Algo500DayResult,
+  type Algo500Id,
+  type Algo500Summary,
   type DigitMetric,
   type InsightsResponse,
   type SniperDayResult,
@@ -160,6 +165,87 @@ export async function GET(request: NextRequest) {
     const escapes = sniperDays.filter((d) => d.outcome === "ESCAPED_BREAKEVEN").length;
     const busts = sniperDays.filter((d) => d.outcome === "BUST").length;
 
+    const build500Summary = (
+      id: Algo500Id,
+      name: string,
+      ruleSummary: string,
+      stakesLabel: string,
+      maxRiskTk: number,
+      runDay: (date: string, nums: number[], capital: number) => Algo500DayResult
+    ): Algo500Summary => {
+      const dailyResults: Algo500DayResult[] = [];
+      let noRefillBal = 500;
+      let noRefillSurvived = true;
+
+      for (const [date, nums] of dayBuckets.entries()) {
+        dailyResults.push(runDay(date, nums, 500));
+        if (noRefillSurvived) {
+          const cont = runDay(date, nums, noRefillBal);
+          noRefillBal = Number((noRefillBal + cont.pnl).toFixed(2));
+          if (noRefillBal < 15) {
+            noRefillSurvived = false;
+          }
+        }
+      }
+
+      const dCount = dailyResults.length;
+      const totPnl = Number(dailyResults.reduce((s, d) => s + d.pnl, 0).toFixed(2));
+      const totBets = dailyResults.reduce((s, d) => s + d.bets, 0);
+      const totWag = dailyResults.reduce((s, d) => s + d.wagered, 0);
+
+      return {
+        id,
+        name,
+        ruleSummary,
+        stakesLabel,
+        maxRiskTk,
+        totalDays: dCount,
+        winDays: dailyResults.filter((d) => d.pnl > 0).length,
+        bustDays: dailyResults.filter((d) => d.outcome === "BUST" || d.outcome === "STOP_LOSS").length,
+        totalPnl: totPnl,
+        noRefillEndBal: noRefillBal,
+        noRefillSurvived,
+        avgBetsPerDay: dCount > 0 ? Number((totBets / dCount).toFixed(1)) : 0,
+        avgTurnoverPerDay: dCount > 0 ? Math.round(totWag / dCount) : 0,
+        days: [...dailyResults].reverse(),
+      };
+    };
+
+    const algo500Backtests: Algo500Summary[] = [
+      build500Summary(
+        "ladder5",
+        "5-Bullet Ladder",
+        "Highest MC win rate (~79.5%). Waits for 3 identical Big/Small, then bets opposite.",
+        "[15, 31, 64, 131, 259]",
+        500,
+        (date, nums, cap) => simulateLadder500Day(date, nums, [15, 31, 64, 131, 259], 3, cap, 100)
+      ),
+      build500Summary(
+        "sniper2",
+        "2-Bullet Sniper",
+        "Lowest fee drag (-4.32 Tk/d). Waits for 6-streak, risks 319 Tk (keeps 181 Tk reserve).",
+        "[105, 214]",
+        319,
+        (date, nums, cap) => simulateLadder500Day(date, nums, [105, 214], 6, cap, 100)
+      ),
+      build500Summary(
+        "ladder4",
+        "4-Bullet Ladder",
+        "Balanced 4-step recovery (~77.1% MC). Waits for 4 identical Big/Small.",
+        "[30, 62, 127, 260]",
+        479,
+        (date, nums, cap) => simulateLadder500Day(date, nums, [30, 62, 127, 260], 4, cap, 100)
+      ),
+      build500Summary(
+        "adaptive",
+        "Adaptive Imbalance",
+        "Flexible z20 + z50 + streak score (|z| ≥ 2.2), 4–6% bankroll sizing, -200 Tk stop-loss.",
+        "4–6% dynamic",
+        500,
+        (date, nums, cap) => simulateAdaptive500Day(date, nums, cap, 100, 200, 2.2)
+      ),
+    ];
+
     const payload: InsightsResponse = {
       windowLimit,
       queryMs: Math.round(performance.now() - start),
@@ -208,6 +294,7 @@ export async function GET(request: NextRequest) {
           sniperDays.length > 0 ? Math.round(totalWagered / sniperDays.length) : 0,
         days: [...sniperDays].reverse(),
       },
+      algo500Backtests,
     };
 
     return NextResponse.json(payload);
