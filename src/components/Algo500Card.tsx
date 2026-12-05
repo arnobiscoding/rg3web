@@ -263,7 +263,7 @@ export function Algo500Card({
               </Button>
             </div>
 
-            <ScrollArea className="max-h-56 rounded-xl border border-white/10 bg-black p-2.5">
+            <ScrollArea className="h-56 rounded-xl border border-white/10 bg-black p-2.5">
               <div className="space-y-1">
                 {selectedAlgo.days.map((day) => (
                   <div

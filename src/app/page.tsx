@@ -807,7 +807,7 @@ export default function HomePage() {
               </div>
 
               {showSniperDays && (
-                <ScrollArea className="mt-3 max-h-52 rounded-xl border border-white/10 bg-black p-2.5">
+                <ScrollArea className="mt-3 h-56 rounded-xl border border-white/10 bg-black p-2.5">
                   <div className="space-y-1">
                     {insights.sniperBacktest.days.map((day) => (
                       <div
