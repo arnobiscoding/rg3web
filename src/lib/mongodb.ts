@@ -1,7 +1,12 @@
 import { MongoClient, Collection, Document } from "mongodb";
 
 const DB_NAME = "Restless_Gambler";
-const COLLECTION_NAME = "Wingo_Dataset";
+export type GameType = "wingo" | "5d";
+
+const COLLECTION_MAP: Record<GameType, string> = {
+  wingo: "Wingo_Dataset",
+  "5d": "5D_Dataset",
+};
 
 declare global {
   var _mongoClientPromise: Promise<MongoClient> | undefined;
@@ -24,9 +29,15 @@ function getMongoClientPromise(): Promise<MongoClient> {
   return globalThis._mongoClientPromise;
 }
 
+export async function getGameCollection<T extends Document = Document>(
+  game: GameType = "wingo"
+): Promise<Collection<T>> {
+  const client = await getMongoClientPromise();
+  return client.db(DB_NAME).collection<T>(COLLECTION_MAP[game]);
+}
+
 export async function getWingoCollection<T extends Document = Document>(): Promise<
   Collection<T>
 > {
-  const client = await getMongoClientPromise();
-  return client.db(DB_NAME).collection<T>(COLLECTION_NAME);
+  return getGameCollection<T>("wingo");
 }

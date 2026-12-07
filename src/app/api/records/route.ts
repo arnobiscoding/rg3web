@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getWingoCollection } from "@/lib/mongodb";
+import { getGameCollection, type GameType } from "@/lib/mongodb";
 import type { WingoRecord } from "@/lib/wingo";
 
 export async function GET(request: NextRequest) {
   const start = performance.now();
   const { searchParams } = request.nextUrl;
+  const game: GameType = searchParams.get("game") === "5d" ? "5d" : "wingo";
   const sortParam = searchParams.get("sort") === "asc" ? "asc" : "desc";
   const direction = searchParams.get("direction") === "prev" ? "prev" : "next";
   const cursor = searchParams.get("cursor")?.trim() || null;
@@ -13,7 +14,7 @@ export async function GET(request: NextRequest) {
 
   try {
 
-    const collection = await getWingoCollection<WingoRecord>();
+    const collection = await getGameCollection<WingoRecord>(game);
 
     // Determine MongoDB filter & sort direction for O(log N) keyset pagination on _id
     let filter: Record<string, unknown> = {};

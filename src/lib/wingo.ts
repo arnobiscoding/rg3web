@@ -1,8 +1,13 @@
 export interface WingoRecord {
   _id: string;
   period: string;
-  number: string;
-  color: string;
+  number?: string;
+  color?: string;
+  digits?: string;
+  sum?: number;
+  size?: "BIG" | "SMALL";
+  parity?: "EVEN" | "ODD";
+  type_id?: number;
   scraped_at: string;
 }
 
@@ -32,10 +37,10 @@ export interface DbHealthSummary {
 }
 
 /**
- * Convert a 17-digit Wingo period ("YYYYMMDD10005XXXX") into a monotonic
- * 30-second slot index so multi-day gaps and midnight rollovers are exact.
+ * Convert a 17-digit period ("YYYYMMDD10005XXXX" or "YYYYMMDD10201XXXX") into a
+ * monotonic slot index so multi-day gaps and midnight rollovers are exact.
  */
-export function periodToSlotIndex(period: string): number | null {
+export function periodToSlotIndex(period: string, drawsPerDay = 2880): number | null {
   if (!/^\d{17}$/.test(period)) return null;
   const year = Number(period.slice(0, 4));
   const month = Number(period.slice(4, 6)) - 1;
@@ -45,10 +50,10 @@ export function periodToSlotIndex(period: string): number | null {
     return null;
   }
   const utcDay = Math.floor(Date.UTC(year, month, day) / 86_400_000);
-  return utcDay * 2880 + (seq - 1);
+  return utcDay * drawsPerDay + (seq - 1);
 }
 
-export function analyzePeriodContinuity(sortedIds: string[]): {
+export function analyzePeriodContinuity(sortedIds: string[], drawsPerDay = 2880): {
   missingTotal: number;
   expectedDocs: number;
   completenessPct: number;
@@ -69,12 +74,13 @@ export function analyzePeriodContinuity(sortedIds: string[]): {
 
   const gaps: PeriodGap[] = [];
   let missingTotal = 0;
+  const secondsPerDraw = 86_400 / drawsPerDay;
 
   for (let i = 0; i < sortedIds.length - 1; i++) {
     const p1 = sortedIds[i];
     const p2 = sortedIds[i + 1];
-    const s1 = periodToSlotIndex(p1);
-    const s2 = periodToSlotIndex(p2);
+    const s1 = periodToSlotIndex(p1, drawsPerDay);
+    const s2 = periodToSlotIndex(p2, drawsPerDay);
 
     if (s1 === null || s2 === null) continue;
     const diff = s2 - s1;
@@ -85,7 +91,7 @@ export function analyzePeriodContinuity(sortedIds: string[]): {
         fromPeriod: p1,
         toPeriod: p2,
         missingCount,
-        durationMinutes: Number(((missingCount * 30) / 60).toFixed(1)),
+        durationMinutes: Number(((missingCount * secondsPerDraw) / 60).toFixed(1)),
       });
     }
   }

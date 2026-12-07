@@ -145,6 +145,7 @@ function getSeverityMeta(severity: HealthSeverity) {
 }
 
 export default function HomePage() {
+  const [activeGame, setActiveGame] = useState<"wingo" | "5d">("wingo");
   const [health, setHealth] = useState<DbHealthSummary | null>(null);
   const [healthLoading, setHealthLoading] = useState(true);
   const [healthError, setHealthError] = useState<string | null>(null);
@@ -176,9 +177,9 @@ export default function HomePage() {
   const logTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const terminalScrollRef = useRef<HTMLDivElement | null>(null);
 
-  const loadHealth = useCallback(async () => {
+  const loadHealth = useCallback(async (game: "wingo" | "5d") => {
     try {
-      const res = await fetch("/api/health", { cache: "no-store" });
+      const res = await fetch(`/api/health?game=${game}`, { cache: "no-store" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json: DbHealthSummary = await res.json();
       setHealth(json);
@@ -192,6 +193,7 @@ export default function HomePage() {
 
   const loadRecords = useCallback(
     async (opts: {
+      game: "wingo" | "5d";
       sort: "asc" | "desc";
       limit: number;
       cursor?: string | null;
@@ -199,6 +201,7 @@ export default function HomePage() {
     }) => {
       try {
         const params = new URLSearchParams({
+          game: opts.game,
           sort: opts.sort,
           limit: String(opts.limit),
           direction: opts.direction ?? "next",
@@ -224,7 +227,7 @@ export default function HomePage() {
 
   useEffect(() => {
     let active = true;
-    fetch("/api/health", { cache: "no-store" })
+    fetch(`/api/health?game=${activeGame}`, { cache: "no-store" })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json() as Promise<DbHealthSummary>;
@@ -244,11 +247,12 @@ export default function HomePage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [activeGame]);
 
   useEffect(() => {
     let active = true;
     const params = new URLSearchParams({
+      game: activeGame,
       sort: sortOrder,
       limit: String(limit),
       direction: "next",
@@ -273,7 +277,7 @@ export default function HomePage() {
     return () => {
       active = false;
     };
-  }, [sortOrder, limit]);
+  }, [activeGame, sortOrder, limit]);
 
   useEffect(() => {
     const viewport = terminalScrollRef.current?.querySelector<HTMLElement>(
@@ -284,9 +288,9 @@ export default function HomePage() {
     }
   }, [scraperLogs]);
 
-  const loadInsights = useCallback(async (wLimit: number) => {
+  const loadInsights = useCallback(async (game: "wingo" | "5d", wLimit: number) => {
     try {
-      const res = await fetch(`/api/insights?limit=${wLimit}`, { cache: "no-store" });
+      const res = await fetch(`/api/insights?game=${game}&limit=${wLimit}`, { cache: "no-store" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json: InsightsResponse = await res.json();
       setInsights(json);
@@ -299,7 +303,7 @@ export default function HomePage() {
 
   useEffect(() => {
     let active = true;
-    fetch(`/api/insights?limit=${trendLimit}`, { cache: "no-store" })
+    fetch(`/api/insights?game=${activeGame}&limit=${trendLimit}`, { cache: "no-store" })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json() as Promise<InsightsResponse>;
@@ -314,7 +318,7 @@ export default function HomePage() {
     return () => {
       active = false;
     };
-  }, [trendLimit]);
+  }, [activeGame, trendLimit]);
 
   const handleRefreshAll = async () => {
     setIsRefreshing(true);
@@ -323,9 +327,9 @@ export default function HomePage() {
     setInsightsLoading(true);
     setPageNumber(1);
     await Promise.all([
-      loadHealth(),
-      loadRecords({ sort: sortOrder, limit, cursor: null, direction: "next" }),
-      loadInsights(trendLimit),
+      loadHealth(activeGame),
+      loadRecords({ game: activeGame, sort: sortOrder, limit, cursor: null, direction: "next" }),
+      loadInsights(activeGame, trendLimit),
     ]);
     setTimeout(() => setIsRefreshing(false), 300);
   };
@@ -347,6 +351,7 @@ export default function HomePage() {
     setRecordsLoading(true);
     setPageNumber((p) => p + 1);
     void loadRecords({
+      game: activeGame,
       sort: sortOrder,
       limit,
       cursor: recordsData.nextCursor,
@@ -359,6 +364,7 @@ export default function HomePage() {
     setRecordsLoading(true);
     setPageNumber((p) => Math.max(1, p - 1));
     void loadRecords({
+      game: activeGame,
       sort: sortOrder,
       limit,
       cursor: recordsData.prevCursor,
@@ -369,7 +375,7 @@ export default function HomePage() {
   const handleFirstPage = () => {
     setRecordsLoading(true);
     setPageNumber(1);
-    void loadRecords({ sort: sortOrder, limit, cursor: null, direction: "next" });
+    void loadRecords({ game: activeGame, sort: sortOrder, limit, cursor: null, direction: "next" });
   };
 
   useEffect(() => {
@@ -411,7 +417,7 @@ export default function HomePage() {
       const response = await fetch("/api/scrape", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ untilExisting, pages: 5 }),
+        body: JSON.stringify({ untilExisting, pages: 5, game: activeGame }),
       });
 
       if (!response.ok || !response.body) {
@@ -470,9 +476,9 @@ export default function HomePage() {
         setInsightsLoading(true);
         setPageNumber(1);
         void Promise.all([
-          loadHealth(),
-          loadRecords({ sort: sortOrder, limit, cursor: null, direction: "next" }),
-          loadInsights(trendLimit),
+          loadHealth(activeGame),
+          loadRecords({ game: activeGame, sort: sortOrder, limit, cursor: null, direction: "next" }),
+          loadInsights(activeGame, trendLimit),
         ]);
       }
     } catch (err) {
@@ -518,12 +524,39 @@ export default function HomePage() {
               </Badge>
             </div>
             <p className="text-xs text-muted-foreground">
-              Restless_Gambler.Wingo_Dataset · 30s Issue Continuity &amp; Explorer
+              Restless_Gambler.{activeGame === "5d" ? "5D_Dataset" : "Wingo_Dataset"} ·{" "}
+              {activeGame === "5d" ? "1m (1.98x)" : "30s (1.96x)"} Continuity &amp; Explorer
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-1 rounded-lg border border-border bg-black p-0.5">
+            {(
+              [
+                { id: "wingo", label: "WinGo 30s" },
+                { id: "5d", label: "5D 1Min" },
+              ] as const
+            ).map((g) => (
+              <Button
+                key={g.id}
+                variant={activeGame === g.id ? "default" : "ghost"}
+                size="xs"
+                disabled={isScraping || activeGame === g.id}
+                onClick={() => {
+                  setHealthLoading(true);
+                  setRecordsLoading(true);
+                  setInsightsLoading(true);
+                  setPageNumber(1);
+                  setActiveGame(g.id);
+                }}
+                className="cursor-pointer font-mono text-xs"
+              >
+                {g.label}
+              </Button>
+            ))}
+          </div>
+
           <Button
             onClick={handleRefreshAll}
             disabled={isRefreshing || isScraping}
@@ -588,11 +621,12 @@ export default function HomePage() {
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-white font-mono text-xs font-bold text-black">
-                        {health.latestRecord.number}
+                      <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-md bg-white px-1.5 font-mono text-xs font-bold text-black">
+                        {health.latestRecord.digits ?? health.latestRecord.number}
                       </span>
                       <Badge variant="outline" className="font-mono text-[10px]">
-                        {Number(health.latestRecord.number) >= 5 ? "BIG" : "SMALL"}
+                        {health.latestRecord.size ??
+                          (Number(health.latestRecord.number) >= 5 ? "BIG" : "SMALL")}
                       </Badge>
                     </div>
                   </div>
@@ -1134,13 +1168,13 @@ export default function HomePage() {
                     Period (ID)
                   </TableHead>
                   <TableHead className="px-4 text-center text-[11px] uppercase tracking-wider text-muted-foreground">
-                    Number
+                    {activeGame === "5d" ? "Digits" : "Number"}
                   </TableHead>
                   <TableHead className="px-4 text-center text-[11px] uppercase tracking-wider text-muted-foreground">
                     Size
                   </TableHead>
                   <TableHead className="px-4 text-center text-[11px] uppercase tracking-wider text-muted-foreground">
-                    Color
+                    {activeGame === "5d" ? "Sum / Parity" : "Color"}
                   </TableHead>
                   <TableHead className="px-4 text-center text-[11px] uppercase tracking-wider text-muted-foreground">
                     Scraped At
@@ -1182,8 +1216,8 @@ export default function HomePage() {
                   </TableRow>
                 ) : (
                   recordsData.items.map((row, idx) => {
-                    const num = Number(row.number);
-                    const isBig = num >= 5;
+                    const is5d = activeGame === "5d";
+                    const isBig = is5d ? row.size === "BIG" : Number(row.number) >= 5;
                     return (
                       <TableRow
                         key={row._id}
@@ -1194,8 +1228,8 @@ export default function HomePage() {
                           {row.period}
                         </TableCell>
                         <TableCell className="px-2.5 text-center sm:px-4">
-                          <span className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-white/25 bg-white font-mono text-xs font-bold text-black">
-                            {row.number}
+                          <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-md border border-white/25 bg-white px-1.5 font-mono text-xs font-bold text-black">
+                            {is5d ? row.digits : row.number}
                           </span>
                         </TableCell>
                         <TableCell className="px-2.5 text-center sm:px-4">
@@ -1207,7 +1241,7 @@ export default function HomePage() {
                           </Badge>
                         </TableCell>
                         <TableCell className="whitespace-nowrap px-2.5 text-center font-mono text-[11px] uppercase text-zinc-300 sm:px-4">
-                          {row.color}
+                          {is5d ? `${row.sum ?? ""} (${row.parity ?? ""})` : row.color}
                         </TableCell>
                         <TableCell className="whitespace-nowrap px-2.5 text-center font-mono text-[11px] text-muted-foreground sm:px-4">
                           {formatTimestamp(row.scraped_at)}

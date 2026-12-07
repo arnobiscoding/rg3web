@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getWingoCollection } from "@/lib/mongodb";
+import { getGameCollection, type GameType } from "@/lib/mongodb";
 import {
   computeWindowDigitStats,
   ESCAPE_SNIPER_STAKES,
@@ -14,31 +14,29 @@ import {
   type SniperDayResult,
   type TrendRow,
 } from "@/lib/insights";
+import type { WingoRecord } from "@/lib/wingo";
 
 const ALLOWED_LIMITS = new Set([10, 50, 100, 200, 500]);
 
 export async function GET(request: NextRequest) {
   const start = performance.now();
   const { searchParams } = request.nextUrl;
+  const game: GameType = searchParams.get("game") === "5d" ? "5d" : "wingo";
   const requested = Number(searchParams.get("limit") || "100");
   const windowLimit = ALLOWED_LIMITS.has(requested) ? requested : 100;
+  const netWinMult = game === "5d" ? 0.98 : 0.96;
 
   try {
+    const collection = await getGameCollection<WingoRecord>(game);
 
-    const collection = await getWingoCollection<{
-      _id: string;
-      number: string;
-      color: string;
-    }>();
-
-    // Covered/lightweight chronological scan for all-time metrics, streaks, and trend window
     const docs = await collection
-      .find({}, { projection: { _id: 1, number: 1, color: 1 } })
+      .find({}, { projection: { _id: 1, number: 1, color: 1, digits: 1, sum: 1, size: 1, parity: 1 } })
       .sort({ _id: 1 })
       .toArray();
 
     const total = docs.length;
     const digitCounts = new Array<number>(10).fill(0);
+    let digitSamplesTotal = 0;
     let bigCount = 0;
     let smallCount = 0;
     let redCount = 0;
@@ -58,10 +56,50 @@ export async function GET(request: NextRequest) {
     let curVioletDrought = 0;
     let maxVioletDrought = 0;
     const dayBuckets = new Map<string, number[]>();
+    const trendSource: TrendRow[] = [];
 
     for (const doc of docs) {
-      const num = Number.parseInt(String(doc.number), 10);
-      if (Number.isNaN(num) || num < 0 || num > 9) continue;
+      let isBig = false;
+      let isRed = false;
+      let isViolet = false;
+      let trendDigit = 0;
+
+      if (game === "5d") {
+        const digitsStr = String(doc.digits ?? "");
+        const totalSum = Number(doc.sum ?? 0);
+        if (!digitsStr || Number.isNaN(totalSum)) continue;
+        isBig = totalSum >= 23;
+        isRed = totalSum % 2 === 0; // EVEN -> Red slot, ODD -> Green slot
+        trendDigit = Number.parseInt(digitsStr[0], 10);
+        for (const ch of digitsStr) {
+          const dVal = Number.parseInt(ch, 10);
+          if (!Number.isNaN(dVal) && dVal >= 0 && dVal <= 9) {
+            digitCounts[dVal]++;
+            digitSamplesTotal++;
+          }
+        }
+        trendSource.push({
+          period: String(doc._id),
+          number: Number.isNaN(trendDigit) ? 0 : trendDigit,
+          size: isBig ? "BIG" : "SMALL",
+          color: `${totalSum} (${isRed ? "EVEN" : "ODD"})`,
+        });
+      } else {
+        const num = Number.parseInt(String(doc.number), 10);
+        if (Number.isNaN(num) || num < 0 || num > 9) continue;
+        digitCounts[num]++;
+        digitSamplesTotal++;
+        isBig = num >= 5;
+        isRed = num % 2 === 0;
+        isViolet = num === 0 || num === 5;
+        trendDigit = num;
+        trendSource.push({
+          period: String(doc._id),
+          number: num,
+          size: isBig ? "BIG" : "SMALL",
+          color: String(doc.color ?? ""),
+        });
+      }
 
       const rawDate = String(doc._id).slice(0, 8);
       const formattedDate =
@@ -69,16 +107,12 @@ export async function GET(request: NextRequest) {
           ? `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}`
           : "Unknown";
       const bucket = dayBuckets.get(formattedDate);
+      const bigFlag = isBig ? 1 : 0;
       if (bucket) {
-        bucket.push(num);
+        bucket.push(bigFlag);
       } else {
-        dayBuckets.set(formattedDate, [num]);
+        dayBuckets.set(formattedDate, [bigFlag]);
       }
-
-      digitCounts[num]++;
-      const isBig = num >= 5;
-      const isRed = num % 2 === 0;
-      const isViolet = num === 0 || num === 5;
 
       if (isBig) bigCount++;
       else smallCount++;
@@ -121,44 +155,40 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const expectedPerDigit = total > 0 ? total / 10 : 1;
+    const denom = digitSamplesTotal > 0 ? digitSamplesTotal : 1;
+    const expectedPerDigit = denom / 10;
     const digits: DigitMetric[] = digitCounts.map((count, digit) => ({
       digit,
       count,
-      pct: total > 0 ? Number(((count / total) * 100).toFixed(2)) : 0,
+      pct: digitSamplesTotal > 0 ? Number(((count / denom) * 100).toFixed(2)) : 0,
       deviationPct:
-        total > 0
+        digitSamplesTotal > 0
           ? Number((((count - expectedPerDigit) / expectedPerDigit) * 100).toFixed(1))
           : 0,
     }));
 
-    const windowSlice = docs.slice(-windowLimit).reverse();
-    const trendRows: TrendRow[] = windowSlice.map((d) => {
-      const num = Number.parseInt(String(d.number), 10);
-      return {
-        period: String(d._id),
-        number: num,
-        size: num >= 5 ? "BIG" : "SMALL",
-        color: String(d.color ?? ""),
-      };
-    });
-
+    const trendRows = trendSource.slice(-windowLimit).reverse();
     const digitStats = computeWindowDigitStats(trendRows);
 
     const sniperActive = curSizeLen >= 6;
-    const sniperBetSide = curSizeSide === "BIG" ? "SMALL (0-4)" : "BIG (5-9)";
+    const sniperBetSide =
+      game === "5d"
+        ? curSizeSide === "BIG"
+          ? "SMALL (0-22)"
+          : "BIG (23-45)"
+        : curSizeSide === "BIG"
+          ? "SMALL (0-4)"
+          : "BIG (5-9)";
     const sniperBulletIdx = sniperActive
       ? Math.min(curSizeLen - 6, ESCAPE_SNIPER_STAKES.length - 1)
       : 0;
 
     const sniperDays: SniperDayResult[] = [];
-    for (const [date, nums] of dayBuckets.entries()) {
-      sniperDays.push(simulateEscapeSniperDay(date, nums, 6));
+    for (const [date, flags] of dayBuckets.entries()) {
+      sniperDays.push(simulateEscapeSniperDay(date, flags, 6, netWinMult));
     }
 
-    const totalPnl = Number(
-      sniperDays.reduce((sum, d) => sum + d.pnl, 0).toFixed(2)
-    );
+    const totalPnl = Number(sniperDays.reduce((sum, d) => sum + d.pnl, 0).toFixed(2));
     const totalBets = sniperDays.reduce((sum, d) => sum + d.bets, 0);
     const totalWagered = sniperDays.reduce((sum, d) => sum + d.wagered, 0);
     const targetHits = sniperDays.filter((d) => d.outcome === "TARGET_HIT").length;
@@ -171,16 +201,16 @@ export async function GET(request: NextRequest) {
       ruleSummary: string,
       stakesLabel: string,
       maxRiskTk: number,
-      runDay: (date: string, nums: number[], capital: number) => Algo500DayResult
+      runDay: (date: string, flags: number[], capital: number) => Algo500DayResult
     ): Algo500Summary => {
       const dailyResults: Algo500DayResult[] = [];
       let noRefillBal = 500;
       let noRefillSurvived = true;
 
-      for (const [date, nums] of dayBuckets.entries()) {
-        dailyResults.push(runDay(date, nums, 500));
+      for (const [date, flags] of dayBuckets.entries()) {
+        dailyResults.push(runDay(date, flags, 500));
         if (noRefillSurvived) {
-          const cont = runDay(date, nums, noRefillBal);
+          const cont = runDay(date, flags, noRefillBal);
           noRefillBal = Number((noRefillBal + cont.pnl).toFixed(2));
           if (noRefillBal < 15) {
             noRefillSurvived = false;
@@ -218,15 +248,17 @@ export async function GET(request: NextRequest) {
         "Highest MC win rate (~79.5%). Waits for 3 identical Big/Small, then bets opposite.",
         "[15, 31, 64, 131, 259]",
         500,
-        (date, nums, cap) => simulateLadder500Day(date, nums, [15, 31, 64, 131, 259], 3, cap, 100)
+        (date, flags, cap) =>
+          simulateLadder500Day(date, flags, [15, 31, 64, 131, 259], 3, cap, 100, netWinMult)
       ),
       build500Summary(
         "sniper2",
         "2-Bullet Sniper",
-        "Lowest fee drag (-4.32 Tk/d). Waits for 6-streak, risks 319 Tk (keeps 181 Tk reserve).",
+        "Lowest fee drag. Waits for 6-streak, risks 319 Tk (keeps 181 Tk reserve).",
         "[105, 214]",
         319,
-        (date, nums, cap) => simulateLadder500Day(date, nums, [105, 214], 6, cap, 100)
+        (date, flags, cap) =>
+          simulateLadder500Day(date, flags, [105, 214], 6, cap, 100, netWinMult)
       ),
       build500Summary(
         "ladder4",
@@ -234,7 +266,8 @@ export async function GET(request: NextRequest) {
         "Balanced 4-step recovery (~77.1% MC). Waits for 4 identical Big/Small.",
         "[30, 62, 127, 260]",
         479,
-        (date, nums, cap) => simulateLadder500Day(date, nums, [30, 62, 127, 260], 4, cap, 100)
+        (date, flags, cap) =>
+          simulateLadder500Day(date, flags, [30, 62, 127, 260], 4, cap, 100, netWinMult)
       ),
       build500Summary(
         "adaptive",
@@ -242,7 +275,8 @@ export async function GET(request: NextRequest) {
         "Flexible z20 + z50 + streak score (|z| ≥ 2.2), 4–6% bankroll sizing, -200 Tk stop-loss.",
         "4–6% dynamic",
         500,
-        (date, nums, cap) => simulateAdaptive500Day(date, nums, cap, 100, 200, 2.2)
+        (date, flags, cap) =>
+          simulateAdaptive500Day(date, flags, cap, 100, 200, 2.2, netWinMult)
       ),
     ];
 
@@ -301,7 +335,7 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     console.error("Error computing insights:", error);
     return NextResponse.json(
-      { error: "Failed to compute WinGo insights." },
+      { error: "Failed to compute insights." },
       { status: 500 }
     );
   }

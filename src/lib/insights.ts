@@ -117,12 +117,13 @@ export const ESCAPE_SNIPER_STAKES = [209, 427, 871, 1570, 3206] as const;
 
 export function simulateEscapeSniperDay(
   date: string,
-  numbers: number[],
-  waitStreak = 6
+  isBigFlags: number[],
+  waitStreak = 6,
+  netWinMult = 0.96
 ): SniperDayResult {
-  const sizes = numbers.map((n) => (n >= 5 ? 1 : 0));
+  const sizes = isBigFlags;
   if (sizes.length < 2) {
-    return { date, draws: numbers.length, bets: 0, wagered: 0, pnl: 0, outcome: "NO_TRIGGER" };
+    return { date, draws: sizes.length, bets: 0, wagered: 0, pnl: 0, outcome: "NO_TRIGGER" };
   }
 
   let pnl = 0;
@@ -141,10 +142,10 @@ export function simulateEscapeSniperDay(
       wagered += stake;
 
       if (sizes[i] === betBig) {
-        pnl += stake * 0.96;
+        pnl += stake * netWinMult;
         return {
           date,
-          draws: numbers.length,
+          draws: sizes.length,
           bets,
           wagered,
           pnl: Number(pnl.toFixed(2)),
@@ -156,7 +157,7 @@ export function simulateEscapeSniperDay(
         if (bulletIdx >= ESCAPE_SNIPER_STAKES.length) {
           return {
             date,
-            draws: numbers.length,
+            draws: sizes.length,
             bets,
             wagered,
             pnl: Number(pnl.toFixed(2)),
@@ -175,7 +176,7 @@ export function simulateEscapeSniperDay(
 
   return {
     date,
-    draws: numbers.length,
+    draws: sizes.length,
     bets,
     wagered,
     pnl: Number(pnl.toFixed(2)),
@@ -185,13 +186,14 @@ export function simulateEscapeSniperDay(
 
 export function simulateLadder500Day(
   date: string,
-  numbers: number[],
+  isBigFlags: number[],
   stakes: readonly number[],
   waitStreak: number,
   startCapital = 500,
-  targetProfit = 100
+  targetProfit = 100,
+  netWinMult = 0.96
 ): Algo500DayResult {
-  const sizes = numbers.map((n) => (n >= 5 ? 1 : 0));
+  const sizes = isBigFlags;
   let bal = startCapital;
   let step = 0;
   let bets = 0;
@@ -202,7 +204,7 @@ export function simulateLadder500Day(
     if (bal - startCapital >= targetProfit) {
       return {
         date,
-        draws: numbers.length,
+        draws: sizes.length,
         bets,
         wagered,
         pnl: Number((bal - startCapital).toFixed(2)),
@@ -215,7 +217,7 @@ export function simulateLadder500Day(
       if (stake > bal) {
         return {
           date,
-          draws: numbers.length,
+          draws: sizes.length,
           bets,
           wagered,
           pnl: Number((bal - startCapital).toFixed(2)),
@@ -228,12 +230,12 @@ export function simulateLadder500Day(
       wagered += stake;
 
       if (sizes[i] === betBig) {
-        bal += stake * 0.96;
+        bal += stake * netWinMult;
         step = 0;
         if (bal - startCapital >= targetProfit) {
           return {
             date,
-            draws: numbers.length,
+            draws: sizes.length,
             bets,
             wagered,
             pnl: Number((bal - startCapital).toFixed(2)),
@@ -246,7 +248,7 @@ export function simulateLadder500Day(
         if (step >= stakes.length) {
           return {
             date,
-            draws: numbers.length,
+            draws: sizes.length,
             bets,
             wagered,
             pnl: Number((bal - startCapital).toFixed(2)),
@@ -261,7 +263,7 @@ export function simulateLadder500Day(
 
   return {
     date,
-    draws: numbers.length,
+    draws: sizes.length,
     bets,
     wagered,
     pnl: Number((bal - startCapital).toFixed(2)),
@@ -271,13 +273,14 @@ export function simulateLadder500Day(
 
 export function simulateAdaptive500Day(
   date: string,
-  numbers: number[],
+  isBigFlags: number[],
   startCapital = 500,
   targetProfit = 100,
   stopLoss = 200,
-  scoreThreshold = 2.2
+  scoreThreshold = 2.2,
+  netWinMult = 0.96
 ): Algo500DayResult {
-  const sizes = numbers.map((n) => (n >= 5 ? 1 : 0));
+  const sizes = isBigFlags;
   let bal = startCapital;
   let lossStep = 0;
   let bets = 0;
@@ -289,7 +292,7 @@ export function simulateAdaptive500Day(
     if (dayPnl >= targetProfit) {
       return {
         date,
-        draws: numbers.length,
+        draws: sizes.length,
         bets,
         wagered,
         pnl: Number(dayPnl.toFixed(2)),
@@ -299,7 +302,7 @@ export function simulateAdaptive500Day(
     if (dayPnl <= -stopLoss || bal < 5) {
       return {
         date,
-        draws: numbers.length,
+        draws: sizes.length,
         bets,
         wagered,
         pnl: Number(dayPnl.toFixed(2)),
@@ -330,7 +333,7 @@ export function simulateAdaptive500Day(
       bets++;
       wagered += stake;
       if (sizes[i] === betBig) {
-        bal += stake * 0.96;
+        bal += stake * netWinMult;
         lossStep = 0;
       } else {
         bal -= stake;
@@ -342,7 +345,7 @@ export function simulateAdaptive500Day(
   const finalPnl = Number((bal - startCapital).toFixed(2));
   return {
     date,
-    draws: numbers.length,
+    draws: sizes.length,
     bets,
     wagered,
     pnl: finalPnl,

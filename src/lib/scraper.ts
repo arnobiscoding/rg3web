@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { getWingoCollection } from "@/lib/mongodb";
+import { getGameCollection, type GameType } from "@/lib/mongodb";
 import type { WingoRecord } from "@/lib/wingo";
 
 const API_BASE_URL = "https://api.hgnicepayapi.com/api/webapi";
@@ -21,6 +21,7 @@ export type LogLevel = "INFO" | "WARN" | "ERROR" | "SUCCESS";
 export type LogCallback = (level: LogLevel, message: string) => void;
 
 export interface ScrapeOptions {
+  game?: GameType;
   totalPages?: number;
   pageSize?: number;
   untilExisting?: boolean;
@@ -138,7 +139,8 @@ async function apiLogin(
   throw new Error("API login failed after maximum retries.");
 }
 
-async function fetchWingoHistory(
+async function fetchHistoryForGame(
+  game: GameType,
   authHeader: string,
   totalPages: number,
   pageSize: number,
@@ -148,16 +150,19 @@ async function fetchWingoHistory(
   const allRecords: WingoRecord[] = [];
   const seenPeriods = new Set<string>();
   let overlapSkipped = 0;
+  const endpoint = game === "5d" ? "GetNoaverage5DEmerdList" : "GetNoaverageEmerdList";
+  const typeId = game === "5d" ? 5 : 30;
+  const label = game === "5d" ? "5D" : "WinGo";
 
   for (let pageNo = 1; pageNo <= totalPages; pageNo++) {
-    log("INFO", `Fetching page ${pageNo}/${totalPages} (pageSize=${pageSize})...`);
+    log("INFO", `[${label}] Fetching page ${pageNo}/${totalPages} (pageSize=${pageSize})...`);
     const body = signPayload({
       pageSize,
       pageNo,
-      typeId: 30,
+      typeId,
     });
 
-    const resp = await fetch(`${API_BASE_URL}/GetNoaverageEmerdList`, {
+    const resp = await fetch(`${API_BASE_URL}/${endpoint}`, {
       method: "POST",
       headers: {
         ...DEFAULT_HEADERS,
@@ -168,24 +173,31 @@ async function fetchWingoHistory(
     });
 
     if (!resp.ok) {
-      throw new Error(`History API HTTP ${resp.status} on page ${pageNo}`);
+      throw new Error(`[${label}] History API HTTP ${resp.status} on page ${pageNo}`);
     }
 
     const payload = (await resp.json()) as {
       code?: number;
       msg?: string;
-      data?: { list?: Array<{ issueNumber?: string; number?: string | number }> };
+      data?: {
+        list?: Array<{
+          issueNumber?: string;
+          number?: string | number;
+          premium?: string;
+          sumCount?: number;
+        }>;
+      };
     };
 
     if (payload.code !== 0) {
       throw new Error(
-        `History API error on page ${pageNo}: code=${payload.code} msg=${payload.msg}`
+        `[${label}] History API error on page ${pageNo}: code=${payload.code} msg=${payload.msg}`
       );
     }
 
     const rows = payload.data?.list ?? [];
     if (rows.length === 0) {
-      log("INFO", `No rows returned on page ${pageNo}; stopping.`);
+      log("INFO", `[${label}] No rows returned on page ${pageNo}; stopping.`);
       break;
     }
 
@@ -194,8 +206,7 @@ async function fetchWingoHistory(
 
     for (const row of rows) {
       const period = String(row.issueNumber ?? "").trim();
-      const number = String(row.number ?? "").trim();
-      if (!period || !number) continue;
+      if (!period) continue;
 
       if (stopAtPeriods.has(period)) {
         hitExisting = true;
@@ -208,30 +219,50 @@ async function fetchWingoHistory(
       }
       seenPeriods.add(period);
 
-      allRecords.push({
-        _id: period,
-        period,
-        number,
-        color: COLOR_MAP[number] ?? "unknown",
-        scraped_at: scrapedAt,
-      });
+      if (game === "5d") {
+        const digits = String(row.premium ?? "").trim();
+        const sumCount = row.sumCount;
+        if (!digits || sumCount === undefined || sumCount === null) continue;
+        const totalSum = Number(sumCount);
+        allRecords.push({
+          _id: period,
+          period,
+          digits,
+          sum: totalSum,
+          size: totalSum >= 23 ? "BIG" : "SMALL",
+          parity: totalSum % 2 === 0 ? "EVEN" : "ODD",
+          type_id: typeId,
+          scraped_at: scrapedAt,
+        });
+      } else {
+        const number = String(row.number ?? "").trim();
+        if (!number) continue;
+        allRecords.push({
+          _id: period,
+          period,
+          number,
+          color: COLOR_MAP[number] ?? "unknown",
+          scraped_at: scrapedAt,
+        });
+      }
     }
 
     if (hitExisting) {
-      log("INFO", `Reached already-stored period on page ${pageNo}; stopping early.`);
+      log("INFO", `[${label}] Reached already-stored period on page ${pageNo}; stopping early.`);
       break;
     }
   }
 
   if (overlapSkipped > 0) {
-    log("INFO", `Skipped ${overlapSkipped} overlapping page-boundary row(s).`);
+    log("INFO", `[${label}] Skipped ${overlapSkipped} overlapping page-boundary row(s).`);
   }
-  log("INFO", `Finished fetching pages. Collected ${allRecords.length} unique new row(s).`);
+  log("INFO", `[${label}] Collected ${allRecords.length} unique new row(s).`);
   return allRecords;
 }
 
-function getValidPeriodPrefix(records: WingoRecord[], log: LogCallback): WingoRecord[] {
+function getValidPeriodPrefix(records: WingoRecord[], drawsPerDay: number, log: LogCallback): WingoRecord[] {
   if (records.length < 2) return records;
+  const rollover = drawsPerDay - 1;
 
   for (let i = 0; i < records.length - 1; i++) {
     const curr = records[i].period;
@@ -245,7 +276,7 @@ function getValidPeriodPrefix(records: WingoRecord[], log: LogCallback): WingoRe
     }
 
     const diff = currLast4 - nextLast4;
-    if (diff !== 1 && diff !== 2879 && diff !== -2879) {
+    if (diff !== 1 && diff !== rollover && diff !== -rollover) {
       log("ERROR", `Period validation failed at index ${i}: ${curr} -> ${next} (diff=${diff})`);
       return records.slice(0, i + 1);
     }
@@ -256,6 +287,9 @@ function getValidPeriodPrefix(records: WingoRecord[], log: LogCallback): WingoRe
 
 export async function runMiniScraper(options: ScrapeOptions = {}): Promise<ScrapeResult> {
   const started = performance.now();
+  const game: GameType = options.game === "5d" ? "5d" : "wingo";
+  const label = game === "5d" ? "5D" : "WinGo";
+  const drawsPerDay = game === "5d" ? 1440 : 2880;
   const totalPages = Math.min(Math.max(options.totalPages ?? 5, 1), 20);
   const pageSize = Math.min(Math.max(options.pageSize ?? 100, 10), 100);
   const untilExisting = options.untilExisting ?? true;
@@ -267,9 +301,9 @@ export async function runMiniScraper(options: ScrapeOptions = {}): Promise<Scrap
     throw new Error("Missing PHONE_NUMBER or PASSWORD in environment variables.");
   }
 
-  log("INFO", "Mini scraper run started.");
-  const collection = await getWingoCollection<WingoRecord>();
-  log("INFO", "Connected to MongoDB successfully.");
+  log("INFO", `[${label}] Scraper run started.`);
+  const collection = await getGameCollection<WingoRecord>(game);
+  log("INFO", `[${label}] Connected to MongoDB successfully.`);
 
   const authHeader = await apiLogin(phoneNumber, password, log);
 
@@ -284,11 +318,12 @@ export async function runMiniScraper(options: ScrapeOptions = {}): Promise<Scrap
       if (d._id) stopAtPeriods.add(String(d._id));
     }
     if (latestDocs[0]?._id) {
-      log("INFO", `Incremental mode enabled; will stop at stored period ${latestDocs[0]._id}.`);
+      log("INFO", `[${label}] Incremental mode; stopping at period ${latestDocs[0]._id}.`);
     }
   }
 
-  const allRecords = await fetchWingoHistory(
+  const allRecords = await fetchHistoryForGame(
+    game,
     authHeader,
     totalPages,
     pageSize,
@@ -297,7 +332,7 @@ export async function runMiniScraper(options: ScrapeOptions = {}): Promise<Scrap
   );
 
   if (untilExisting && allRecords.length === 0) {
-    log("SUCCESS", "Database is already up to date (0 new records).");
+    log("SUCCESS", `[${label}] Database is already up to date (0 new records).`);
     return {
       added: 0,
       modified: 0,
@@ -308,23 +343,23 @@ export async function runMiniScraper(options: ScrapeOptions = {}): Promise<Scrap
     };
   }
 
-  log("INFO", "Validating period sequence...");
-  const validRecords = getValidPeriodPrefix(allRecords, log);
+  log("INFO", `[${label}] Validating period sequence...`);
+  const validRecords = getValidPeriodPrefix(allRecords, drawsPerDay, log);
 
   if (validRecords.length === 0) {
-    throw new Error("Validation failed at the start. Mongo upload skipped.");
+    throw new Error(`[${label}] Validation failed at the start. Mongo upload skipped.`);
   }
 
   if (validRecords.length < allRecords.length) {
     log(
       "WARN",
-      `Validation failed mid-sequence. Uploading valid prefix: ${validRecords.length}/${allRecords.length} records.`
+      `[${label}] Validation failed mid-sequence. Uploading valid prefix: ${validRecords.length}/${allRecords.length} records.`
     );
   } else {
-    log("INFO", "Validation passed for all collected records.");
+    log("INFO", `[${label}] Validation passed for all collected records.`);
   }
 
-  log("INFO", `Uploading ${validRecords.length} record(s) to MongoDB...`);
+  log("INFO", `[${label}] Uploading ${validRecords.length} record(s) to MongoDB...`);
   const operations = validRecords.map((record) => ({
     updateOne: {
       filter: { _id: record._id },
@@ -339,7 +374,7 @@ export async function runMiniScraper(options: ScrapeOptions = {}): Promise<Scrap
 
   log(
     "SUCCESS",
-    `Task Finished. Added ${added} new record(s) (updated ${modified} existing).`
+    `[${label}] Task Finished. Added ${added} new record(s) (updated ${modified} existing).`
   );
 
   return {

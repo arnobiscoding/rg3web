@@ -1,14 +1,15 @@
-import { NextResponse } from "next/server";
-import { getWingoCollection } from "@/lib/mongodb";
+import { NextRequest, NextResponse } from "next/server";
+import { getGameCollection, type GameType } from "@/lib/mongodb";
 import { analyzePeriodContinuity, type DbHealthSummary, type WingoRecord } from "@/lib/wingo";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   const start = performance.now();
+  const game: GameType = request.nextUrl.searchParams.get("game") === "5d" ? "5d" : "wingo";
+  const drawsPerDay = game === "5d" ? 1440 : 2880;
 
   try {
-    const collection = await getWingoCollection<WingoRecord>();
+    const collection = await getGameCollection<WingoRecord>(game);
 
-    // Covered _id index scan + latest record + latest scrape timestamp in parallel
     const [idDocs, latestByPeriod, latestByScrape] = await Promise.all([
       collection.find({}, { projection: { _id: 1 } }).sort({ _id: 1 }).toArray(),
       collection.findOne({}, { sort: { _id: -1 } }),
@@ -16,7 +17,7 @@ export async function GET() {
     ]);
 
     const sortedIds = idDocs.map((d) => String(d._id));
-    const continuity = analyzePeriodContinuity(sortedIds);
+    const continuity = analyzePeriodContinuity(sortedIds, drawsPerDay);
     const queryMs = Math.round(performance.now() - start);
 
     const payload: DbHealthSummary = {
